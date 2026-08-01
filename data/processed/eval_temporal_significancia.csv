@@ -1,0 +1,6 @@
+comparación,lectura,Δ ROUGE-1,IC ROUGE-1,sig ROUGE-1,Δ ROUGE-2,IC ROUGE-2,sig ROUGE-2,Δ ROUGE-L,IC ROUGE-L,sig ROUGE-L,Δ BLEU,IC BLEU,sig BLEU,Δ Sem.,IC Sem.,sig Sem.,McNemar cobertura p
+M1 ajustado − M0 base,efecto del ajuste de dominio,0.0432,"[+0.0369, +0.0495]",sí,0.0356,"[+0.0293, +0.0422]",sí,0.0405,"[+0.0347, +0.0465]",sí,0.0261,"[+0.0213, +0.0312]",sí,0.0303,"[+0.0186, +0.0419]",sí,0.2341
+M2 anclado · semántico − M2- sin contexto,anclaje con recuperador desalineado,-0.0157,"[-0.0209, -0.0106]",sí,-0.0057,"[-0.0108, -0.0009]",sí,-0.0068,"[-0.0113, -0.0024]",sí,-0.0031,"[-0.0069, +0.0006]",no,-0.0084,"[-0.0141, -0.0026]",sí,1.25e-08
+M3 anclado · prior − M3- sin contexto,anclaje con recuperador alineado,0.0058,"[+0.0007, +0.0108]",sí,-0.0026,"[-0.0076, +0.0023]",no,0.002,"[-0.0027, +0.0066]",no,0.0007,"[-0.0029, +0.0045]",no,0.012,"[+0.0046, +0.0194]",sí,5.13e-83
+M3 anclado · prior − M2 anclado · semántico,efecto de corregir el recuperador,-0.0053,"[-0.0107, +0.0001]",no,-0.0073,"[-0.0134, -0.0014]",sí,-0.008,"[-0.0134, -0.0027]",sí,-0.0071,"[-0.0119, -0.0026]",sí,0.0049,"[-0.0022, +0.0120]",no,6.91e-67
+M3 anclado · prior − M1 ajustado,sistema anclado vs ajuste solo,-0.015,"[-0.0201, -0.0098]",sí,-0.0074,"[-0.0133, -0.0015]",sí,-0.0099,"[-0.0153, -0.0046]",sí,-0.0079,"[-0.0127, -0.0032]",sí,0.0031,"[-0.0042, +0.0106]",no,1.69e-72

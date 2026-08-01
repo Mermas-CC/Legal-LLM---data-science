@@ -1,0 +1,5 @@
+,M0 base,M1 ajustado,M2⁻ sin contexto,M2 anclado · semántico,M3⁻ sin contexto,M3 anclado · prior
+Cobertura de cita,0.543,0.223,0.317,0.473,0.263,0.457
+Citas por generación,0.587,0.263,0.42,0.643,0.297,0.527
+Tasa de existencia,0.989,0.835,0.992,0.974,0.944,0.981
+Precisión de atribución,0.0,0.5,0.462,0.24,0.333,0.467

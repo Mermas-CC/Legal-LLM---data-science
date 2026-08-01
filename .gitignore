@@ -1,0 +1,73 @@
+# ── Sistema desplegado: fuera del alcance del entregable académico ──
+api/
+frontend/
+
+# ── Pesos de modelos y checkpoints de ajuste fino ──
+models/
+*.safetensors
+*.bin
+*.gguf
+
+# ── Datos ──
+# Se versionan solo los CSV de síntesis de métricas y la muestra del grafo.
+data/*
+!data/processed/
+data/processed/*
+!data/processed/*.csv
+!data/muestra_grafo/
+!data/muestra_grafo/*.parquet
+!data/muestra_grafo/*.pickle
+
+# Formatos pesados, en cualquier ubicación
+*.parquet
+!data/muestra_grafo/*.parquet
+*.pickle
+!data/muestra_grafo/*.pickle
+*.pkl
+*.jsonl
+*.h5
+*.db
+*.sqlite
+
+# ── Artículos de terceros ──
+pdf/
+
+# ── Entorno local ──
+.venv/
+env/
+venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.ipynb_checkpoints/
+.obsidian/
+.env
+.DS_Store
+
+# ── Auxiliares de LaTeX: se versionan main.tex, main.pdf, .bib y figuras ──
+PAPER_LEGAL_LLM/*.aux
+PAPER_LEGAL_LLM/*.log
+PAPER_LEGAL_LLM/*.bbl
+PAPER_LEGAL_LLM/*.blg
+PAPER_LEGAL_LLM/*.out
+PAPER_LEGAL_LLM/*.spl
+PAPER_LEGAL_LLM/*.synctex.gz
+PAPER_LEGAL_LLM/*.bak
+PAPER_LEGAL_LLM/*.fdb_latexmk
+PAPER_LEGAL_LLM/*.fls
+PAPER_LEGAL_LLM/figures/old_raster/
+
+# ── Notebooks de Colab superados por COLAB-temporal-m1/m2/m3 ──
+code/COLAB-reentreno-1.5b-unsloth.ipynb
+code/COLAB-reentreno-rag-unsloth.ipynb
+
+# ── Exportaciones HTML de notebooks: se regeneran ──
+code/exports/
+
+# ── Documentos de trabajo interno, no forman parte del entregable ──
+
+# ── Documentación de trabajo interno ──
+docs/
+CLAUDE.md
+estudio-tecnico-paper-q3.md
+README.md

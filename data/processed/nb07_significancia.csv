@@ -1,0 +1,6 @@
+comparación,lectura,Δ ROUGE-L,IC 95 %,significativo,McNemar cobertura p
+M1 ajustado − M0 base,efecto del ajuste de dominio,0.0502,"[+0.0376, +0.0641]",sí,7.34e-13
+M2 anclado · semántico − M2⁻ sin contexto,anclaje con recuperador desalineado,0.003,"[-0.0046, +0.0104]",no,3.18e-05
+M3 anclado · prior − M3⁻ sin contexto,anclaje con recuperador alineado,-0.0013,"[-0.0100, +0.0064]",no,2.10e-06
+M3 anclado · prior − M2 anclado · semántico,efecto de corregir el recuperador,0.0004,"[-0.0081, +0.0083]",no,0.7481
+M3 anclado · prior − M1 ajustado,sistema anclado vs ajuste solo,-0.0075,"[-0.0169, +0.0011]",no,1.22e-08

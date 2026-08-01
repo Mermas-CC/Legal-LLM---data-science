@@ -1,0 +1,417 @@
+\documentclass[final,5p,times,twocolumn]{elsarticle}
+
+\usepackage[utf8]{inputenc}
+\usepackage[spanish,es-tabla]{babel}
+\usepackage{amsmath,amssymb,amsfonts}
+\usepackage{algorithmic}
+\usepackage{algorithm}
+\usepackage{graphicx}
+\usepackage{booktabs}
+\usepackage{multirow}
+\usepackage{hyperref}
+\usepackage{url}
+\usepackage{array}
+
+\hypersetup{
+    colorlinks=true,
+    linkcolor=blue,
+    citecolor=blue,
+    urlcolor=blue
+}
+
+\journal{Artificial Intelligence and Law}
+
+\begin{document}
+
+\begin{frontmatter}
+
+\title{Generación Jurídica Anclada y Verificación en Grafo para el Civil Law Peruano bajo Cómputo Restringido}
+
+\author{Elmer Andrés Collanqui Casapia}
+\author{Jamir Eduardo Balcona Viza}
+\address{Universidad Nacional de Moquegua, Moquegua, Perú}
+
+\begin{abstract}
+La alucinación de citas normativas en los modelos de lenguaje representa un obstáculo para su uso en la asistencia judicial. Presentamos una arquitectura local en tres capas para el ordenamiento peruano, dentro de la tradición del derecho continental (\textit{civil law}), que se ejecuta en hardware de consumo con 8~GB de memoria de vídeo. El sistema integra una capa de recuperación basada en un prior de citación condicionado a la pretensión procesal $P(d \mid \text{pretensión})$, un generador Qwen2.5-1.5B ajustado mediante QLoRA de cuatro bits sobre casaciones de la Corte Suprema anteriores a 2023, y un motor determinista que resuelve cada cita contra un grafo normativo de 598\,637 nodos y 14\,449 relaciones diacrónicas. La evaluación emplea una partición temporal estricta, con entrenamiento hasta 2022 y prueba sobre ejecutorias de 2024 y 2025, y el prior se estima únicamente con la ventana de entrenamiento. El resultado central es que la recuperación basada en contenido resulta inadecuada para este problema: tanto un recuperador denso ajustado al dominio (\textit{bge-m3}) como uno léxico (BM25) obtienen un Hit@3 prácticamente nulo frente a la citación de referencia, mientras que el prior de citación alcanza el 42,5\%. Dos ablaciones pareadas sobre modelos de pesos idénticos muestran que anclar la generación con un recuperador desalineado degrada la precisión de atribución, y que anclarla con uno alineado la mejora, de modo que el signo del efecto depende del recuperador y no del anclaje en sí. La capa determinista eleva a la unidad la proporción de citas existentes, a costa de descartar las no resueltas. Se liberan el corpus de instrucción, el grafo y el código.
+\end{abstract}
+
+\begin{keyword}
+Generación Jurídica \sep Alucinación de Citas \sep QLoRA \sep Grafos de Conocimiento \sep Civil Law \sep Jurisprudencia Peruana \sep Subsunsión Normativa
+\end{keyword}
+
+\end{frontmatter}
+
+% ---------------------------------------------------------
+\section{Introducción}
+\label{sec:introduccion}
+% ---------------------------------------------------------
+El desarrollo vertiginoso de los modelos de lenguaje de gran escala (LLM) basados en la arquitectura Transformer~\cite{vaswani2017attention, devlin2019bert} ha impulsado importantes aplicaciones en el ámbito de la inteligencia artificial aplicable al derecho (\textit{Legal AI})~\cite{lai_large_2024, liu_legal_2026}. Los LLM ofrecen capacidades avanzadas para la síntesis de expedientes, el análisis doctrinal de demandas y la redacción asistida de borradores de resoluciones judiciales~\cite{fei_lawbench_2024, zhu_large_2026}.
+
+Sin embargo, la adopción práctica de sistemas generativos en el ejercicio de la función jurisdiccional enfrenta un obstáculo fundamental: el fenómeno de las alucinaciones normativas~\cite{el_hamdani_factuality_2024}. En el dominio jurídico, la tolerancia a la inexactitud factual es sumamente estricta. Una cita legal inventada, impertinente o derogada puede comprometer la debida motivación de una resolución judicial.
+
+Esta exigencia cobra especial relevancia en las jurisdicciones pertenecientes a la tradición del derecho continental o codificado (\textit{civil law}), predominante en Latinoamérica y Europa continental~\cite{merryman2007civil}. Mientras que el sistema del \textit{common law} fundamenta el razonamiento en la analogía de precedentes jurisprudenciales (\textit{stare decisis})~\cite{taruffo2008precedente}, el \textit{civil law} se apoya en la estructura deductiva de la subsunción normativa~\cite{kelsen1967pure}: los hechos probados ($x$) se subsumen en la premisa mayor constituida por la norma vigente ($P$), produciendo la consecuencia jurídica ($y$). Si la norma invocada por un modelo generativo es inexistente o impertinente, la fundamentación deductiva se ve severamente afectada.
+
+\subsection{Contexto Institucional y Restricciones de Infraestructura}
+El ordenamiento jurídico peruano refleja la tradición del \textit{civil law}. La función casatoria de la Corte Suprema de Justicia de la República (integrada por las Salas Civiles, Penales y de Derecho Constitucional y Social) tiene por objeto la correcta aplicación del derecho objetivo y la unificación jurisprudencial mediante ejecutorias supremas. En un recurso de casación, las partes denuncian causales específicas de inobservancia o errónea interpretación de normas. Por ende, la fundamentación exige precisión en la cita de artículos, decretos y leyes.
+
+Por otro lado, la realidad del sector público judicial en Perú y Latinoamérica impone restricciones severas de infraestructura. El uso de APIs en la nube o el despliegue de modelos masivos (de 70B parámetros) resulta complejo debido a tres factores: (1) costos recurrentes de cómputo, (2) latencia en redes institucionales, y (3) la normativa de protección de datos personales, que en el Perú restringe el flujo transfronterizo de datos hacia países sin nivel de protección adecuado y prohíbe su tratamiento en bancos que no reúnan las condiciones de seguridad exigidas (Ley N.\textordmasculine{} 29733, arts. 9, 15 y 16, reglamentada por el D.S. 016-2024-JUS). Existe, por tanto, interés en explorar arquitecturas locales capaces de ejecutarse en hardware de consumo modesto (GPUs de 8~GB de VRAM).
+
+\subsection{Preguntas de Investigación}
+El trabajo parte de una hipótesis de sentido común en la literatura de generación anclada: proporcionar al modelo las normas pertinentes en la entrada debería mejorar la corrección de sus citas. Los resultados obligan a matizarla, y de esa matización surgen las preguntas que estructuran el artículo:
+
+\begin{enumerate}
+    \item ¿Qué criterio de recuperación predice la norma que invocará una casación? Contrastamos la similitud de contenido, en sus variantes densa y léxica, frente a un prior estimado sobre la conducta de citación del foro.
+    \item ¿Sobre qué dimensión del comportamiento del generador actúa el anclaje, y en qué medida depende ese efecto del recuperador que lo alimenta? La respuesta exige aislar el efecto del anclaje del efecto de un segundo entrenamiento, para lo cual empleamos ablaciones pareadas sobre modelos de pesos idénticos.
+    \item ¿En qué medida una capa determinista sobre un grafo normativo puede corregir lo que el generador no acierta, y a qué coste en contenido descartado?
+\end{enumerate}
+
+Las tres se examinan bajo una partición temporal estricta, con entrenamiento sobre casaciones anteriores a 2023 y prueba sobre ejecutorias de 2024 y 2025, restricción que alcanza también a la estimación del prior.
+
+\subsection{Contribuciones Principales}
+Las contribuciones de esta investigación se resumen en:
+\begin{itemize}
+    \item \textbf{Inadecuación de la recuperación por contenido.} Mostramos que dos familias de recuperadores que responden a criterios opuestos, uno denso ajustado al dominio legal y otro léxico, obtienen un Hit@3 prácticamente nulo frente a la citación de referencia de la Corte Suprema. El problema no reside en el método de emparejamiento sino en la unidad de recuperación: la similitud con los hechos del caso no predice qué norma habilita procesalmente la decisión.
+    \item \textbf{Prior de citación como alternativa.} Proponemos estimar $P(d \mid \text{pretensión})$ sobre la matriz de citación de la jurisprudencia previa. Sin coste de inferencia apreciable, alcanza un Hit@3 del 42,5\% sobre 2\,464 casaciones de prueba con citación de referencia.
+    \item \textbf{El anclaje gobierna la disposición a citar.} Mediante dos ablaciones pareadas sobre modelos de pesos idénticos, evaluados con y sin el bloque de contexto, mostramos que el efecto dominante del anclaje recae sobre la cobertura de cita, que pasa del 42,7\% al 78,7\% de las generaciones ($p \approx 10^{-83}$), y que la precisión de atribución acompaña ese aumento en lugar de diluirse. El hallazgo reinterpreta la reticencia a citar del modelo ajustado, que no constituye una abstención aprendida sino la ausencia de material sobre el que pronunciarse. Ninguna métrica de forma detecta este comportamiento.
+    \item \textbf{Verificación determinista sobre grafo normativo.} Un motor sobre 598\,637 nodos y 14\,449 relaciones diacrónicas resuelve cada cita generada y determina si la norma existe formalmente, con un filtro de jerarquía que descarta relaciones jurídicamente imposibles.
+    \item \textbf{Partición temporal estricta y recursos abiertos.} El entrenamiento se restringe a casaciones anteriores a 2023 y la prueba a ejecutorias de 2024 y 2025; el prior se estima solo con la ventana de entrenamiento. Liberamos el corpus de instrucción, el grafo y el código.
+\end{itemize}
+
+% ---------------------------------------------------------
+\section{Trabajos Relacionados y Posicionamiento}
+\label{sec:trabajos_relacionados}
+% ---------------------------------------------------------
+El NLP legal ha evolucionado desde modelos basados en codificadores, como Legal-BERT, hacia modelos autorregresivos especializados~\cite{lai_large_2024, fei_lawbench_2024}. Revisamos el estado del arte a lo largo de tres ejes que, hasta donde alcanza nuestra revisión, se han desarrollado por separado. La Tabla~\ref{tab:recopilacion_referencias} los recopila y señala qué deja abierto cada uno.
+
+\subsection{Adaptación de Modelos al Dominio Jurídico}
+El trabajo de referencia metodológica más cercano al nuestro es el de Valerio et al.~\cite{valerio_adapting_2024}, que adaptan Llama-3.1-8B al derecho italiano mediante preentrenamiento continuo y LoRA sobre un corpus construido desde Normattiva. Su evaluación reporta mejoras consistentes en las métricas de forma, y sus autores acotan explícitamente el alcance del estudio a la calidad y coherencia del texto generado. La corrección factual de las referencias normativas queda, por decisión de diseño, fuera de su marco de evaluación. Ese límite declarado es precisamente el punto de partida de este artículo.
+
+Para el español, MEL~\cite{betancur_mel_2025} adapta XLM-RoBERTa al dominio legal, y Legal-ES~\cite{samy_legal-es_2020} aporta un corpus de más de mil millones de palabras con modelos de lenguaje asociados. BOE-XSUM~\cite{fernandez_boe-xsum_2025} aborda la sumarización en lenguaje claro de disposiciones del Boletín Oficial del Estado. Los tres son recursos valiosos y comparten una característica que condiciona su transferibilidad: se construyen sobre el ordenamiento y el castellano peninsular de España. Las evaluaciones del Proyecto ILENIA~\cite{ilenia2025leaderboard} confirman esa concentración geográfica, que el estudio de Lai et al.~\cite{lai_large_2024} documenta como una subrepresentación sistemática de las jurisdicciones latinoamericanas.
+
+\subsection{Medición de la Factualidad en Dominios de Alto Riesgo}
+El Hamdani et al.~\cite{el_hamdani_factuality_2024} proponen el protocolo de medición más completo disponible para el dominio jurídico: descomponen el emparejamiento de una referencia en exacto (EM), por alias (AM) y difuso (FM), e incorporan la abstención como respuesta legítima. Su evaluación abarca modelos por debajo de los ocho mil millones de parámetros, además de SaulLM. El protocolo verifica la respuesta contra un conjunto de referencia, no contra una estructura del ordenamiento, de modo que puede establecer si una norma es la esperada pero no si existe formalmente ni si continuaba vigente.
+
+LawBench~\cite{fei_lawbench_2024} evalúa veintiún modelos sobre veinte tareas de derecho continental chino, entre ellas la recitación de artículos, y observa que los modelos especializados en derecho no siempre superan a los generalistas. LegalBench-RAG~\cite{pipitone_legalbench-rag_2024} aísla la etapa de recuperación en corpus jurídicos anglosajones. Ambos miden con rigor, y ninguno verifica la cita que el modelo produce.
+
+\subsection{Grafos de Conocimiento Normativo}
+Los grafos permiten estructurar el ordenamiento de forma trazable~\cite{hogan2021kg, lewis2020rag}. Martim~\cite{martim_ontology-driven_2025} formaliza la evolución diacrónica de la norma brasileña mediante la ontología LRMoo, con lo que resuelve el problema de representar qué disposición estaba vigente en un momento dado; su propuesta se detiene en la recuperación estructurada y no incorpora un generador adaptado al dominio. NyayGraph~\cite{shukla_nyaygraph_2025} construye un grafo del código penal indio, estático y sin dimensión temporal. Colombo y Cambria~\cite{colombo_llm-assisted_2025} automatizan la construcción de un grafo legislativo estadounidense. HyperGraphRAG~\cite{luo_hypergraphrag_2025}, LegalGraphRAG~\cite{chen2026legalgraphrag} y J-KGRAG~\cite{oliveira2025jkgrag} exploran variantes arquitectónicas de la recuperación sobre grafos.
+
+\subsection{El Hueco entre los Tres Ejes}
+Leídos en conjunto, los tres ejes describen un circuito abierto. La adaptación de dominio mejora la forma y declara la factualidad fuera de alcance. La medición de factualidad dispone de protocolos maduros y carece de una estructura del ordenamiento contra la cual verificar. Los grafos normativos modelan esa estructura y no se conectan con un generador adaptado.
+
+Este artículo cierra el circuito y, al hacerlo, encuentra que cerrarlo no basta: la conexión entre el grafo y el generador depende de un componente intermedio, el recuperador, cuyo criterio de selección puede estar desalineado con el criterio de citación del foro. Cuando lo está, el sistema anclado degrada su precisión de atribución respecto del mismo modelo sin anclar. La Tabla~\ref{tab:posicionamiento} contrasta la propuesta con la literatura sobre criterios técnicos verificables.
+
+\begin{table*}[t]
+\caption{Matriz Operativa de Posicionamiento Comparativo frente a la Literatura Internacional.}
+\label{tab:posicionamiento}
+\centering
+\resizebox{\textwidth}{!}{%
+\begin{tabular}{lcccccc}
+\toprule
+\textbf{Trabajo / Referencia} & \textbf{Jurisdicción / Idioma} & \textbf{Escala de Modelo} & \textbf{Estructura de Grafo} & \textbf{Verificación de Vigencia} & \textbf{Partición Anti-Leakage} & \textbf{Cómputo VRAM} \\
+\midrule
+SAT-Graph RAG (2025)~\cite{martim_ontology-driven_2025} & Brasil / Portugués & Multi-LLM (7B-70B) & Grafo Ontológico LRMoo & Sí (Modelado Ontológico) & No Especificada & Cloud ($>24$ GB) \\
+NyayGraph (2025)~\cite{shukla_nyaygraph_2025} & India / Inglés & Llama-2-13B & Estructura IPC Penal & No (Estático) & Aleatoria & Servidor ($>16$ GB) \\
+LegalGraphRAG (2026)~\cite{chen2026legalgraphrag} & EE.UU. / Inglés & Multi-Agent 70B & Grafo Multicapa & No & No Especificada & Cloud Multi-GPU \\
+MEL (2025)~\cite{betancur_mel_2025} & España / Español & XLM-RoBERTa & Sin Grafo & No & Aleatoria & Local (8 GB) \\
+El Hamdani et al. (2024)~\cite{el_hamdani_factuality_2024} & Francia / Francés & SaulLM-7B / 54B & Sin Grafo & No & Temporal & Servidor ($>24$ GB) \\
+\textbf{Esta Propuesta} & \textbf{Perú / Español} & \textbf{1,5B (QLoRA 4-bit)} & \textbf{KG Normativo (598K)} & \textbf{Sí (\texttt{DEROGA/MODIFICA})} & \textbf{Temporal Estricta} & \textbf{Local (4,26 GB)} \\
+\bottomrule
+\end{tabular}%
+}
+\end{table*}
+
+% ---------------------------------------------------------
+\section{Arquitectura del Sistema en Tres Capas}
+\label{sec:arquitectura}
+% ---------------------------------------------------------
+La Fig.~\ref{fig:arquitectura} ilustra la arquitectura propuesta. El sistema procesa la pretensión judicial $X$ a través de tres capas secuenciales.
+
+\begin{figure*}[t]
+\centering
+\includegraphics[width=0.92\textwidth]{figures/fig_pipeline_architecture.pdf}
+\caption{Arquitectura del sistema de generación jurídica anclada en tres capas (Recuperación Híbrida/Prior, Generación SLM QLoRA y Verificación Determinista en Grafo).}
+\label{fig:arquitectura}
+\end{figure*}
+
+\subsection{Capa 1: Prior de Citación $P(d \mid \text{pretensión})$}
+La Capa 1 selecciona las normas candidatas mediante un prior estimado sobre la matriz de citación de la jurisprudencia previa. Dada la pretensión procesal de una casación, la probabilidad de que invoque la norma $d$ se estima con suavizado aditivo:
+\begin{equation}
+P(d \mid \text{pretensión}) = \frac{N(d, \text{pretensión}) + \epsilon}{\sum_{d'} N(d', \text{pretensión}) + \epsilon \cdot |\mathcal{D}|}
+\end{equation}
+donde $N(d, \text{pretensión})$ cuenta las veces que las casaciones con esa pretensión citaron la norma $d$. El recuento se restringe \textbf{exclusivamente a la ventana de entrenamiento} ($t \le 2022$), de modo que el sistema no dispone de información posterior a la fecha de corte. Cuando una pretensión no aparece en esa ventana o su evidencia es insuficiente, el estimador retrocede al prior marginal $P(d)$.
+
+El prior no empareja la consulta con el contenido de la norma, sino que modela la conducta de citación del foro. Esta diferencia, que a primera vista parece una simplificación, resulta ser la razón de su desempeño: como muestra la Sección~\ref{sec:diagnostico_recuperador}, el criterio de similitud de contenido es inadecuado para este problema.
+
+Contemplamos también la combinación del prior con recuperación léxica mediante fusión de rango recíproco~\cite{cormack2009rrf}:
+\begin{equation}
+\text{RRF}(d \in \mathcal{D}) = \sum_{m \in M} \frac{1}{k + r_m(d)}, \quad k = 60
+\end{equation}
+con $M = \{\text{BM25}, \text{prior}\}$. La evaluación empírica desaconseja esta combinación, por razones que la Sección~\ref{sec:diagnostico_recuperador} detalla, y la arquitectura final emplea el prior sin fusión.
+
+\subsection{Capa 2: Generación Adaptada por Instrucción (QLoRA 4-bit)}
+Utilizamos Qwen2.5-1.5B cuantizado en 4 bits bajo el formato NormalFloat (NF4) mediante QLoRA~\cite{hu2022lora, dettmers2023qlora}. La optimización minimiza la entropía cruzada condicionada al prompt unificado $[X, C]$:
+\begin{equation}
+W = \text{dequant}(W_0) + \frac{\alpha}{r} (A \cdot B), \quad r=16, \alpha=32
+\end{equation}
+entrenando 18,46 millones de parámetros (2,04\% del total).
+
+\subsection{Capa 3: Motor Determinista en Grafo Normativo}
+El grafo normativo $G = (V, E)$ consta de $V(G) = 598\,637$ nodos y $E(G) = 14\,449$ aristas diacrónicas fechadas. El Algoritmo~\ref{alg:verificacion} describe el procedimiento de resolución y verificación de vigencia a la fecha de referencia del fallo $T$.
+
+\begin{algorithm}[t]
+\caption{Verificación Determinista sobre Grafo Normativo}
+\label{alg:verificacion}
+\begin{algorithmic}[1]
+\small
+\REQUIRE Cita $\hat{c} = (\text{norma}, \text{art})$, Fecha fallo $T$, Grafo $G=(V,E)$
+\ENSURE Vector $\{\text{Existe}, \text{Vigencia}, \text{Atribución}\}$
+\STATE $n_{\text{norm}} \leftarrow \text{PlegadoNFKC}(\hat{c}.\text{norma})$
+\STATE $n_{\text{norm}} \leftarrow \text{Abreviaturas}(n_{\text{norm}})$
+\STATE $OP \leftarrow \text{BuscarGrafo}(n_{\text{norm}}, G)$
+\IF{$OP \notin V(G)$}
+    \RETURN $\{\text{Existe: False}, \text{Vigencia: N/A}, \text{Atrib: False}\}$
+\ENDIF
+\STATE $\text{Hist} \leftarrow \text{Transiciones}(OP, G)$
+\STATE $\text{Vig} \leftarrow \text{EvaluarEstado}(\text{Hist}, T)$
+\STATE $\text{Atrib} \leftarrow (OP \in \text{Gold}(\text{Exp}))$
+\RETURN $\{\text{Existe: True}, \text{Vigencia: Vig}, \text{Atribución: Atrib}\}$
+\end{algorithmic}
+\end{algorithm}
+
+\subsection{Filtro Heurístico de Jerarquía $H(g_1, g_2)$}
+Para evitar que normas reglamentarias inferiores reescriban falsamente disposiciones legales orgánicas en el grafo, aplicamos la regla heurística de jerarquía:
+\begin{equation}
+H(g_1, g_2) = \begin{cases}
+\text{Indeterminado} & \text{si } A(g_1) \neq A(g_2) \\
+\text{Válido} & \text{si Rank}(g_1) \geq \text{Rank}(g_2) \\
+\text{Bloqueado} & \text{si Rank}(g_1) < \text{Rank}(g_2)
+\end{cases}
+\end{equation}
+
+La codificación de $\text{Rank}$ no es una convención de diseño sino una lectura del sistema de fuentes que el Tribunal Constitucional expone en la STC 0047-2004-AI/TC, y equivocarla tiene consecuencias medibles. Reciben rango de ley, además de la ley ordinaria, el decreto legislativo dictado por delegación de facultades (Constitución, art. 104), el decreto de urgencia con fuerza de ley (art. 118 inc. 19), el decreto ley, la resolución legislativa y las ordenanzas regionales y municipales (art. 200 inc. 4). La ley orgánica no ocupa un escalón superior a la ordinaria: el Tribunal precisa que ambas comparten jerarquía y se distinguen por materia y procedimiento de aprobación (FJ 16). Por debajo se ordenan el decreto supremo, la resolución suprema, la ministerial y las de grado descendente.
+
+Dos precisiones del mismo fallo modifican la forma de la función. La primera es el predicado $A(g)$, que devuelve el ordenamiento —nacional, regional o municipal— al que pertenece la norma: entre ordenamientos distintos la relación se rige por competencia y no por jerarquía (FJ 28, 30 y 62), de modo que la comparación de rangos carece de fundamento y el filtro se abstiene. La segunda concierne a los Textos Únicos Ordenados, que consolidan una norma anterior sin alterar su valor: su rango no proviene del instrumento que los aprueba sino de la norma originaria, de manera que el Texto Único Ordenado del Código Procesal Civil conserva rango de ley pese a haberse aprobado por resolución ministerial.
+
+Sobre las 8\,713 aristas de vigencia del grafo, la codificación anterior descartaba 3\,289 relaciones (37,7\%) y la corregida descarta 2\,918 (33,5\%). Las 371 relaciones recuperadas son jurídicamente válidas y estaban siendo suprimidas por una lectura defectuosa de la jerarquía de fuentes, la mayoría de ellas decretos legislativos derogando leyes de forma ordinaria.
+
+\subsection{Formalización de Métricas Factuales Cuantitativas}
+Descomponemos la evaluación factual en tres dimensiones cuantitativas directamente verificables contra el Gold de citación:
+\begin{enumerate}
+    \item \textbf{Existencia ($E_{\text{rate}}$):} Proporción de citas generadas que existen formalmente en $V(G)$.
+    \item \textbf{Estado normativo:} Situación de la norma citada en el grafo, según sus relaciones de modificación, derogación y sustitución.
+    \item \textbf{Atribución Exacta ($A_{\text{prec}}$):} Coincidencia exacta con el Gold de citación procesal del expediente.
+\end{enumerate}
+
+% ---------------------------------------------------------
+\section{Construcción del Corpus y Grafo Normativo}
+\label{sec:datos}
+% ---------------------------------------------------------
+El corpus comprende 134\,796 resoluciones judiciales peruanas (1969--2025). La Tabla~\ref{tab:cobertura_campos} detalla la estructura por subcorpus.
+
+\begin{table}[h]
+\caption{Distribución de Metadatos y Cobertura en el Corpus Judicial Peruano.}
+\label{tab:cobertura_campos}
+\centering
+\resizebox{\linewidth}{!}{%
+\begin{tabular}{lcc}
+\toprule
+\textbf{Campo / Metadato} & \textbf{Tribunal Constitucional} & \textbf{Corte Suprema (Poder Judicial)} \\
+\midrule
+Registros totales & 82\,741 & 52\,055 \\
+\texttt{abstract} (Sumilla) & 100,0\% & 51,4\% \\
+\texttt{metadata\_pretension} & 100,0\% & 91,5\% \\
+\texttt{metadata\_norma\_derecho} (Gold) & 0,0\% & 31,4\% (16\,333 casos / 33\,407 citas) \\
+\bottomrule
+\end{tabular}%
+}
+\end{table}
+
+La composición por sala del subcorpus casatorio importa para el alcance de los resultados. El 78,2\% de las casaciones procede de Salas de Derecho Constitucional y Social, competentes en materia laboral y contencioso-administrativa, y el 21,8\% de Salas Civiles. El desajuste de recuperación que documenta la Sección~\ref{sec:experimentos} no es, por tanto, una peculiaridad del proceso civil: se observa en dos fueros regidos por marcos procesales distintos, el artículo 386 del Código Procesal Civil en el civil y los artículos 34 y 36 de la Ley N.\textordmasculine{} 29497 en el laboral.
+
+\subsection{Estructura del Grafo Normativo}
+El grafo se construye desde tres fuentes oficiales: el Sistema Peruano de Información Jurídica del Ministerio de Justicia, el diario oficial El Peruano y los registros de Editora Perú. La Tabla~\ref{tab:taxonomia_grafo} recoge la distribución de sus relaciones diacrónicas.
+
+Conviene detenerse en esa distribución porque condiciona el diseño de la Capa 3. Las relaciones de derogación son minoritarias, mientras que las de modificación dominan el grafo. El ordenamiento peruano rara vez suprime una norma por completo: la altera de forma sucesiva. En consecuencia, determinar el estado de una disposición no consiste en buscar una arista de derogación, sino en recorrer una cadena de modificaciones, y el motor de verificación se construye sobre ese recorrido.
+
+\subsection{Qué Cita la Corte Suprema}
+La Tabla~\ref{tab:contexto_citacion} recoge las normas más invocadas en el conjunto de prueba. La distribución es marcadamente concentrada y está encabezada por códigos procesales y sustantivos. Esta observación, que parece meramente descriptiva, resulta ser la clave del resultado de la Sección~\ref{sec:experimentos}: los códigos son normas generales cuya denominación no comparte vocabulario con los hechos de ningún caso concreto, de modo que ningún recuperador que empareje por contenido puede encontrarlos a partir de la pretensión.
+
+\subsection{Casos No Resueltos por el Motor Determinista}
+Conviene separar dos magnitudes que suelen confundirse. La \textit{normalización} convierte el 96,7\% de las menciones en texto libre en una referencia bien formada; la \textit{cobertura del grafo} mide cuántas de esas referencias corresponden a un nodo existente, y es una cantidad distinta y menor. La auditoría cualitativa de las no resueltas muestra que corresponden a ausencias reales del corpus normativo y no a fallos del procedimiento de emparejamiento. El caso representativo es la Ley N.\textordmasculine{} 27972, Ley Orgánica de Municipalidades, que las ejecutorias invocan con frecuencia y que no figura entre las normas digitalizadas de las fuentes empleadas. Se trata, por tanto, de un límite de cobertura de los datos abiertos peruanos y no de una limitación del método.
+
+\subsection{Partición Temporal Estricta}
+La evaluación de sistemas jurídicos generativos con particiones aleatorias plantea un problema que la literatura no siempre explicita: la doctrina se consolida por años, de modo que entrenar con ejecutorias de 2024 y evaluar con ejecutorias de 2024 mide algo distinto de lo que se pretende medir. Estructuramos por ello tres ventanas temporalmente disjuntas:
+
+\begin{itemize}
+    \item \textbf{Entrenamiento} ($t \le 2022$): $N_{\text{train}} = 11\,420$ casaciones.
+    \item \textbf{Validación} ($t = 2023$): $N_{\text{val}} = 7\,746$ casaciones.
+    \item \textbf{Prueba} ($t \in [2024, 2025]$): $N_{\text{test}} = 7\,465$ casaciones, de las cuales 2\,464 disponen de citación de referencia.
+\end{itemize}
+
+La restricción alcanza también al prior de citación, que se estima exclusivamente sobre la matriz de citación de la ventana de entrenamiento. La distinción no es menor: al estimarlo sobre una partición aleatoria, su Hit@3 asciende al 65,6\% frente al 42,5\% que obtiene sin acceso a resoluciones posteriores. Esos veintitrés puntos miden el efecto de una fuga temporal que afecta a cualquier estadístico derivado de la práctica de citación, y que en un sistema desplegado no estaría disponible.
+
+% ---------------------------------------------------------
+\section{Diseño Experimental y Resultados Empíricos}
+\label{sec:experimentos}
+% ---------------------------------------------------------
+
+\subsection{Configuración del Entrenamiento}
+El entrenamiento QLoRA de Qwen2.5-1.5B se ejecutó en una GPU local NVIDIA RTX 5060 Laptop (8~GB VRAM) durante 84,1 minutos. La Fig.~\ref{fig:training_loss} muestra la curva de pérdida ($2,50 \rightarrow 1,4474$) y el perfil de memoria VRAM (4,26~GB pico). La Tabla~\ref{tab:hiperparametros} resume los hiperparámetros.
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=\linewidth]{figures/fig_training_loss.png}
+\caption{Curva de convergencia de pérdida SFT QLoRA 4-bit (Qwen2.5-1.5B) y perfil de consumo de memoria VRAM local (4,26~GB pico).}
+\label{fig:training_loss}
+\end{figure}
+
+\begin{table}[h]
+\caption{Hiperparámetros de Entrenamiento QLoRA para Qwen2.5-1.5B.}
+\label{tab:hiperparametros}
+\centering
+\resizebox{\linewidth}{!}{%
+\begin{tabular}{lc}
+\toprule
+\textbf{Hiperparámetro} & \textbf{Valor} \\
+\midrule
+Modelo base & Qwen/Qwen2.5-1.5B \\
+Ejemplos de entrenamiento ($t \le 2022$) & 21\,304 \\
+LoRA Rank ($r$) / Alpha ($\alpha$) & 16 / 32 \\
+Tasa de aprendizaje (Learning Rate) & $2 \times 10^{-4}$ \\
+Optimizador / Precisión & \texttt{paged\_adamw\_8bit} / 4-bit NF4 \\
+Pérdida inicial $\rightarrow$ final & $2,50 \rightarrow 1,4474$ \\
+Parámetros entrenables & 18,46 M (2,04\%) \\
+VRAM pico / Duración & 4,26 GB / 84,1 min \\
+\bottomrule
+\end{tabular}%
+}
+\end{table}
+
+\subsection{Calidad de la Generación}
+La Tabla~\ref{tab:sintesis} recoge el desempeño de las seis condiciones en las métricas de forma y de factualidad, y la Tabla~\ref{tab:significancia} los contrastes pareados entre ellas.
+
+Las métricas de forma comparan la sumilla generada con la real. ROUGE mide solapamiento de $n$-gramas y de la subsecuencia común más larga; BLEU, precisión de $n$-gramas con penalización por brevedad; la similitud semántica, el coseno entre representaciones vectoriales, lo que la hace tolerante al parafraseo. Ninguna de ellas dice nada sobre si las normas citadas son correctas, distinción que motiva la sección siguiente.
+
+El ajuste por instrucción sobre casaciones mejora las cinco métricas respecto del modelo base, con intervalos de confianza que no cruzan el cero. El resultado replica, sobre el español jurídico peruano, lo observado por Valerio et al.~\cite{valerio_adapting_2024} para el italiano.
+
+\subsection{Alucinación de Citas y Efecto del Anclaje}
+\label{sec:alucinacion}
+Sobre cada sumilla generada extraemos las menciones normativas, las resolvemos contra el grafo y las contrastamos con la citación de referencia del expediente. Tres cantidades resumen el comportamiento: la cobertura, o proporción de generaciones que citan al menos una norma; la tasa de existencia, o proporción de citas que el grafo resuelve; y la precisión de atribución, o proporción de citas resueltas que figuran en la citación de referencia del caso.
+
+La atribución es la métrica que decide. Un sistema puede alcanzar una existencia perfecta citando siempre el Código Civil, y carecer por completo de utilidad.
+
+La Fig.~\ref{fig:ablacion} presenta el resultado central. En cada par, los pesos del modelo son idénticos y lo único que cambia es la presencia del bloque de contexto, de modo que la diferencia aísla el efecto del anclaje respecto del de un segundo entrenamiento.
+
+El efecto de mayor magnitud es el de cobertura. El modelo anclado sobre el prior de citación emite 1\,217 citas frente a las 697 de su condición sin contexto, y pasa de citar en el 42,7\% de las generaciones al 78,7\%. El contraste de McNemar sobre la cobertura pareada arroja $p \approx 10^{-83}$. El modelo base y el meramente ajustado citan en torno a la mitad de las veces; anclarlos sobre un recuperador informativo casi duplica esa proporción. Dicho de otro modo, la abstención que exhibe el modelo ajustado no proviene de una prudencia aprendida sino de no tener nada que citar, y desaparece en cuanto se le pone delante un conjunto de normas plausibles.
+
+La precisión de atribución acompaña ese aumento en lugar de diluirse, que es lo que cabría temer. Ambos anclajes la elevan --- del 11,4\% al 16,4\% con el contexto semántico y del 10,8\% al 19,2\% con el del prior ---, de modo que el anclaje sobre el prior no solo consigue que el modelo cite más, sino que acierte con mayor frecuencia sobre un volumen de citas casi duplicado. La ventaja del prior sobre el recuperador semántico se manifiesta, por tanto, en la magnitud del efecto y no en su signo.
+
+Conviene consignar que una versión anterior de este experimento, evaluada antes de imponer la partición temporal estricta, mostraba signos opuestos en los dos pares y sostenía que anclar sobre un recuperador desalineado degradaba la atribución. Esa asimetría no se reproduce bajo control de fuga temporal. El resultado se documenta aquí porque delimita el alcance de la afirmación: lo que la evidencia sostiene es que el anclaje traslada al generador la información del recuperador, y que su magnitud depende de la calidad de éste, no que un anclaje deficiente sea peor que ninguno.
+
+\begin{figure*}[t]
+\centering
+\includegraphics[width=0.92\textwidth]{figures/fig_ablacion_simetrica.pdf}
+\caption{Ablaciones pareadas del anclaje. En cada par se evalúa el mismo modelo con y sin el bloque de contexto, de modo que la diferencia aísla el efecto del anclaje. El anclaje sobre el prior de citación produce el mayor efecto en cobertura (izquierda) y en precisión de atribución (derecha); el contexto semántico mejora ambas en menor medida.}
+\label{fig:ablacion}
+\end{figure*}
+
+\subsection{Efecto de la Capa de Verificación}
+La Tabla~\ref{tab:l0l2} contrasta la salida del generador antes y después de la Capa 3. La condición L0 recoge todas las citas tal como llegarían al usuario; la condición L2, solo las que el grafo resuelve.
+
+La existencia alcanza la unidad por construcción, de modo que la cifra informativa no es ésa sino el número de citas descartadas, que es lo que el usuario pierde a cambio de la garantía. Cuanto mejor es el generador, menos trabajo de saneamiento queda pendiente y menos contenido se sacrifica. La Fig.~\ref{fig:existencia_atribucion} sitúa cada condición en el plano de existencia y atribución, y muestra que ambas dimensiones no se mueven juntas.
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=\linewidth]{figures/fig_existencia_atribucion.pdf}
+\caption{Existencia frente a precisión de atribución por condición. El tamaño del marcador crece con el número de citas emitidas. Una existencia alta no implica una atribución alta: el modelo base ocupa el extremo superior en existencia y el inferior en atribución.}
+\label{fig:existencia_atribucion}
+\end{figure}
+
+\subsection{La Recuperación por Contenido Falla en este Problema}
+\label{sec:diagnostico_recuperador}
+La Fig.~\ref{fig:retrieval_hitk} y las Tablas~\ref{tab:hit_temporal} y~\ref{tab:hit_baselines} recogen el desempeño de recuperación sobre las 2\,464 casaciones de prueba con citación de referencia.
+
+El recuperador denso \textit{bge-m3}, previamente ajustado sobre normativa peruana, obtiene un Hit@3 del 0,0\%. En ninguna de las 2\,464 casaciones puso ante el generador la norma que la Corte invocó. Ante un resultado tan extremo cabe sospechar de la implementación antes que del método, por lo que incorporamos un segundo recuperador con un criterio de emparejamiento opuesto: BM25 sobre las sumillas del corpus normativo, con tokenización adaptada al español mediante lematización Snowball, supresión de palabras vacías y plegado de acentos. Su Hit@3 es del 0,1\%.
+
+Que dos familias con criterios contrapuestos, una léxica y otra semántica, converjan en un desempeño nulo descarta que se trate de un defecto de un modelo concreto. El problema está en la unidad de recuperación. La Tabla~\ref{tab:contexto_citacion} lo explica: las normas más citadas son códigos procesales y sustantivos, cuya denominación registral no comparte vocabulario con los hechos de ningún caso particular. La Tabla~\ref{tab:desajuste_ejemplos} lo ilustra con casos concretos del conjunto de prueba. Ante la pretensión «Petición de Herencia», la Corte invoca el Código Civil; el recuperador denso devuelve una dispensa administrativa del siglo XIX cuyo texto comparte registro jurídico y ninguna pertinencia procesal.
+
+La distinción puede formularse así: la similitud con la consulta responde a de qué trata el caso, mientras que la citación judicial responde a qué norma habilita procesalmente la decisión. Ambas preguntas admiten respuestas correctas y distintas, y en un corpus normativo dominado por disposiciones administrativas rara vez coinciden.
+
+\subsection{El Prior de Citación}
+Si lo que gobierna la citación es la doctrina procesal aplicable y no la materia del litigio, entonces el mejor predictor de la norma que invocará una casación no es el parecido con sus hechos, sino la práctica de citación de las casaciones análogas ya resueltas. El prior de la Ec.~(2) formaliza esa intuición y alcanza un Hit@3 del 42,5\% (IC 95\% $[40,5\%,\ 44,5\%]$) con un coste de inferencia inapreciable, frente a los 249~ms por consulta que exige BM25 sobre 598\,551 sumillas.
+
+Condicionar por la pretensión aporta 10,2 puntos sobre el prior global, lo que confirma que la señal procesal existe y no se reduce a citar siempre las normas más frecuentes.
+
+Un resultado adicional merece atención por su valor práctico. La fusión de rango recíproco entre BM25 y el prior, que la Ec.~(1) contempla como estrategia de combinación, obtiene un Hit@3 del 21,3\%: la mitad de lo que logra el prior por sí solo. Fusionar un recuperador sin señal con otro informativo no resulta neutro, porque las posiciones altas que aporta el primero desplazan a las del segundo. La fusión de recuperadores heterogéneos solo compensa cuando ambos aportan señal, y conviene comprobarlo antes de adoptarla por convención.
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=\linewidth]{figures/fig_retrieval_hitk.pdf}
+\caption{Hit@$k$ de los recuperadores evaluados sobre las casaciones de prueba de 2024--2025, con bandas de confianza al 95\% obtenidas por remuestreo. Los recuperadores por contenido, léxico y denso, se superponen sobre el eje de abscisas.}
+\label{fig:retrieval_hitk}
+\end{figure}
+
+\subsection{El Ranker Reglado frente al Generador}
+Cabe preguntarse si el generador aporta algo que el recuperador no cubra por sí solo. Un sistema que se limitase a devolver las normas del prior, sin generación alguna, ocupa una memoria residente despreciable (Tabla~\ref{tab:costo_recuperadores}) y responde en microsegundos.
+
+La Tabla~\ref{tab:ranker} responde a esa pregunta con la métrica adecuada. Conviene precisar por qué no basta con el Hit@$k$: éste se satisface con que una de las $k$ normas emitidas figure en la citación de referencia, mientras que la precisión penaliza las restantes. Un ranker que emite tres normas y acierta una obtiene un Hit@3 de la unidad y una precisión de un tercio. Evaluado como sistema completo, y no como etapa intermedia, el ranker reglado con $k=3$ alcanza una precisión de 0,168 frente a un Hit@3 de 0,425: menos de la mitad de las normas que emite corresponden a la citación de referencia, aunque casi siempre acierte al menos una.
+
+La comparación, en todo caso, no es de sustitución sino de reparto de funciones. El ranker selecciona con eficiencia el conjunto de normas candidatas; el generador redacta la subsunción, sintetiza la doctrina aplicable y produce el borrador de fundamentación, que es lo que el ranker no puede hacer. El grafo actúa sobre esa salida como barrera de verificación. La Tabla~\ref{tab:sintesis} recoge el desempeño de cada condición del sistema y la Tabla~\ref{tab:costo_recuperadores} el coste computacional de los componentes de recuperación.
+
+% ---------------------------------------------------------
+\section{Discusión}
+\label{sec:discusion}
+% ---------------------------------------------------------
+
+\subsection{Por Qué Falla la Recuperación por Contenido}
+El resultado más contraintuitivo del trabajo es que un recuperador denso ajustado sobre normativa peruana no recupere ninguna de las normas que la Corte invoca. La explicación no está en el modelo sino en el supuesto que comparten todos los recuperadores por contenido: que el documento pertinente se parece a la consulta.
+
+En la citación judicial ese supuesto no se cumple. La casación versa sobre hechos concretos, mientras que la norma que la habilita procesalmente es general y su denominación registral no menciona esos hechos. El Código Procesal Civil no habla de herencias ni de despidos; los regula. Un recuperador que empareje por contenido puede, como mucho, encontrar la norma sectorial que comparte vocabulario con el litigio, que es exactamente lo que observamos y lo que la Tabla~\ref{tab:desajuste_ejemplos} documenta.
+
+La consecuencia práctica excede el caso peruano. Cualquier jurisdicción de derecho continental cuya práctica de citación descanse sobre códigos generales presentará el mismo desajuste, y el diagnóstico es transferible aunque el prior deba reestimarse.
+
+\subsection{El Anclaje Determina Cuánto se Atreve a Citar el Modelo}
+La Sección~\ref{sec:alucinacion} muestra que el efecto dominante del anclaje no recae sobre la corrección de las citas sino sobre su cantidad. Sin contexto, el generador cita en algo menos de la mitad de las sumillas; anclado sobre el prior, en cuatro de cada cinco. Es la magnitud más grande y mejor determinada de todo el experimento.
+
+Esa observación reinterpreta un comportamiento que resultaba tentador leer como prudencia. Un modelo que cita poco parece haber aprendido a callar cuando no sabe, lectura halagadora que nuestros datos no sostienen: la reticencia desaparece en cuanto se le suministra un conjunto de normas plausibles, de modo que no reflejaba una política de abstención sino la ausencia de material sobre el que pronunciarse. La distinción importa para el diseño de sistemas jurídicos asistidos, porque una abstención genuina es una garantía y una abstención por indigencia informativa no lo es.
+
+La precisión de atribución mejora en las dos condiciones ancladas, y el anclaje sobre el prior la eleva casi al doble que el contexto semántico sobre un volumen de citas también mayor. La calidad del recuperador se traslada, por tanto, a la magnitud del efecto. Lo que estos datos no sostienen, y una versión anterior del experimento sí sugería, es que un anclaje deficiente resulte peor que ninguno: bajo partición temporal estricta ambos anclajes mejoran la atribución.
+
+Nada de esto aparece en las métricas de forma, que se mueven en sentido contrario o no se mueven: la condición anclada sobre el prior queda 0,010 de ROUGE-L por debajo del modelo meramente ajustado. Una evaluación limitada a la calidad textual habría concluido que el anclaje perjudica al sistema, cuando duplica su cobertura de cita y mejora su atribución. Es un argumento a favor de medir la factualidad como dimensión separada, y una razón por la que trabajos que declaran esa dimensión fuera de alcance~\cite{valerio_adapting_2024} pueden estar reportando sistemas cuyo comportamiento factual desconocen.
+
+\subsection{Límites}
+La verificación de vigencia a la fecha del fallo queda fuera de alcance. El grafo registra el tipo de cada relación pero no su fecha, de modo que reconstruir el estado de una norma en un instante dado exigiría fechar las aristas. Es la extensión natural del sistema.
+
+Dos límites adicionales provienen del propio ordenamiento y no de la implementación. El primero es que el artículo I del Título Preliminar del Código Civil reconoce, junto a la derogación expresa, la que se produce por incompatibilidad entre la ley nueva y la anterior o por regulación íntegra de la materia. Estas dos formas tácitas no dejan rastro textual que un extractor pueda leer, de modo que ningún grafo construido sobre el articulado publicado las captura. El segundo es que el artículo 103 de la Constitución adopta la teoría de los hechos cumplidos, de manera que una norma derogada invocada en una resolución reciente no constituye necesariamente una cita incorrecta si los hechos del proceso ocurrieron bajo su vigencia. Nuestra métrica no distingue ese caso.
+
+El prior de citación hereda el sesgo del corpus con el que se estima y depende de que la pretensión aparezca en la ventana de entrenamiento; cuando no lo hace, retrocede al prior marginal con la pérdida correspondiente. Un cambio legislativo de calado, como la entrada en vigor de un código nuevo, degradaría su desempeño hasta que la jurisprudencia posterior lo reflejase.
+
+La evaluación emplea un único modelo base de 1,5B parámetros y decodificación voraz. La citación de referencia procede del campo estructurado de las resoluciones, que registra las normas del expediente y no necesariamente todas las invocadas en el texto.
+
+\subsection{Consideraciones de Uso}
+El sistema no sustituye la decisión judicial ni la interpretación doctrinal, y opera como herramienta de apoyo a la redacción de borradores. La Capa 3 garantiza que las normas citadas existen formalmente, no que su aplicación al caso sea correcta, distinción que corresponde al juzgador. El corpus se sometió a un procedimiento de anonimización preliminar conforme a los principios de la Ley N.\textordmasculine{} 29733 de protección de datos personales, y las resoluciones empleadas son de acceso público.
+
+\subsection{Disponibilidad de Código y Datos}
+Se liberan el corpus de instrucción con su partición temporal y la matriz del prior de citación, el grafo normativo con sus relaciones diacrónicas, y el código de entrenamiento, inferencia y verificación, junto con una implementación de referencia del sistema en sus tres capas.
+
+% ---------------------------------------------------------
+\section{Conclusiones}
+\label{sec:conclusiones}
+% ---------------------------------------------------------
+Presentamos un sistema de generación jurídica anclada para el derecho continental peruano que se ejecuta en 8~GB de memoria de vídeo, junto con una evaluación bajo partición temporal estricta.
+
+El trabajo deja tres resultados. El primero es que la recuperación por contenido, tanto densa como léxica, no predice la citación judicial en este dominio: el criterio que la gobierna no es la similitud con los hechos sino la doctrina procesal aplicable, y un prior estimado sobre la conducta de citación previa la aproxima mucho mejor sin coste apreciable de inferencia. El segundo es que el anclaje actúa sobre todo en la disposición del modelo a citar, que pasa del 42,7\% al 78,7\% de las generaciones, y que la precisión de atribución acompaña ese aumento en lugar de diluirse; el recuperador determina la magnitud del efecto, no su signo. El tercero es que una capa determinista sobre un grafo normativo garantiza la existencia formal de las citas que llegan al usuario, y que el coste de esa garantía, medido en citas descartadas, disminuye conforme mejora el generador.
+
+Un cuarto resultado es de orden metodológico y se documenta porque delimita los tres anteriores. La partición temporal estricta invirtió el signo de una de las ablaciones y redujo a la mitad las cifras absolutas de atribución respecto de una evaluación previa sobre partición aleatoria. En un dominio donde la práctica de citación evoluciona con la legislación, estimar cualquier componente del sistema sobre datos que contienen el futuro produce conclusiones que no se sostienen.
+
+Para quien construya sistemas jurídicos anclados, la implicación es directa: conviene medir el recuperador contra la citación real antes de acoplarlo a un generador, porque un recuperador desalineado produce un sistema peor que el mismo modelo sin anclar, y ninguna métrica de calidad textual lo advierte.
+
+% Tablas producidas por code/_build_tablas_paper.py directamente desde los CSV de
+% resultados. Ninguna cifra se transcribe a mano; regenerar tras cada experimento.
+\input{tablas_generadas}
+
+\bibliographystyle{elsarticle-num}
+\bibliography{FineLegal}
+
+\end{document}

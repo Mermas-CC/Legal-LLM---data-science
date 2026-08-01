@@ -1,0 +1,10 @@
+métrica,valor
+Corpus instrucción (final),"26,631"
+  train,"21,304"
+  val,"2,663"
+  test,"2,664"
+Resoluciones con gold de citas,"8,767"
+Citas totales (gold),"18,327"
+Normas distintas,296
+Citas sensibles a vigencia,716 (3.9%)
+Solape prosa↔gold,49.9%

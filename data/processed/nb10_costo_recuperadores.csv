@@ -1,0 +1,4 @@
+componente,memoria (GB),latencia (ms),dispositivo
+Índice BM25 (606K sumillas),0.109,249.0,CPU
+Prior de citación,0.0,0.01,CPU
+RRF (ambos),0.109,269.0,CPU

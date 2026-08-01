@@ -1,0 +1,8 @@
+,M0 base,M1 ajustado,M2⁻ sin contexto,M2 anclado · semántico,M3⁻ sin contexto,M3 anclado · prior
+ROUGE-L,0.124,0.174,0.163,0.166,0.168,0.167
+BLEU,0.002,0.038,0.044,0.043,0.043,0.036
+Similitud semántica,0.412,0.453,0.493,0.506,0.483,0.491
+Cobertura de cita,0.543,0.223,0.317,0.473,0.263,0.457
+Tasa de existencia (L0),0.989,0.835,0.992,0.974,0.944,0.981
+Precisión de atribución,0.0,0.5,0.462,0.24,0.333,0.467
+Citas emitidas,176.0,79.0,126.0,193.0,89.0,158.0

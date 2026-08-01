@@ -1,0 +1,6 @@
+modelo,citas L0,citas L2,descartadas,% descartado,existencia L0,existencia L2,atribución L0,atribución L2
+M1 ajustado,709,676,33,0.047,0.953,1.0,0.085,0.085
+M2- sin contexto,580,548,32,0.055,0.945,1.0,0.114,0.114
+M2 anclado · semántico,746,733,13,0.017,0.983,1.0,0.164,0.164
+M3- sin contexto,697,686,11,0.016,0.984,1.0,0.108,0.108
+M3 anclado · prior,1217,1208,9,0.007,0.993,1.0,0.192,0.192

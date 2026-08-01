@@ -106,21 +106,6 @@ El corpus consolidado abarca **134,796 resoluciones judiciales peruanas (1969–
 
 ---
 
-## 📌 Citas y Referencias
-
-Si utilizas este código, corpus o taxonomía en tu investigación, por favor cita nuestro trabajo:
-
-```bibtex
-@article{collanqui2026generacion,
-  title={Generaci{\'o}n Jur{\'i}dica Anclada y Verificaci{\'o}n en Grafo para el Civil Law Peruano bajo C{\'o}mputo Restringido},
-  author={Collanqui Casapia, Elmer Andr{\'e}s and Balcona Viza, Jamir Eduardo},
-  journal={Universidad Nacional de Moquegua},
-  year={2026}
-}
-```
-
----
-
 ## 📝 Licencia
 
 Este proyecto se distribuye bajo la licencia [MIT](LICENSE).
